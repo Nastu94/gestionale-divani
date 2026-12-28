@@ -4,7 +4,7 @@ const path = require('node:path');
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE_PATH || 'playwright');
 
 const root = path.resolve(__dirname, '../..');
-const fixtures = path.join(root, 'storage/framework/testing/warehouse-export-browser');
+const fixtures = path.join(require('node:os').tmpdir(), 'warehouse-export-browser');
 const responses = JSON.parse(fs.readFileSync(path.join(fixtures, 'responses.json'), 'utf8'));
 const manifest = JSON.parse(fs.readFileSync(path.join(root, 'public/build/manifest.json'), 'utf8'));
 const css = fs.readFileSync(path.join(root, 'public/build', manifest['resources/css/app.css'].file), 'utf8');
@@ -84,7 +84,13 @@ const html = fs.readFileSync(path.join(fixtures, 'page.html'), 'utf8')
             const dialog = page.getByRole('dialog', { name: 'Esporta Excel', exact: true });
             await dialog.waitFor({ state: 'visible' });
             assert.equal(await dialog.getByRole('checkbox').count(), 10);
-            assert.equal(await dialog.locator('input:checked').count(), 10);
+            assert.equal(await dialog.locator('input:checked').count(), 9);
+            const price = dialog.getByRole('checkbox', { name: 'Valore €', exact: true });
+            assert.equal(await price.isChecked(), false);
+            assert.equal(await dialog.getByRole('checkbox', { name: 'Tessuto / Colore / Nota', exact: true }).isChecked(), true);
+            await price.check();
+            assert.equal(await price.isChecked(), true);
+            await price.uncheck();
             const bounds = await dialog.boundingBox();
             assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= viewport.width);
             assert.ok(bounds.y >= 0 && bounds.y + bounds.height <= viewport.height);

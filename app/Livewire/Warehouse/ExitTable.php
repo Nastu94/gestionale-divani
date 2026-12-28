@@ -62,7 +62,7 @@ class ExitTable extends Component
     public bool $exportOpen = false;
     public array $selectedExportColumns = [
         'customer', 'shipping_zone', 'order_number', 'reference', 'product',
-        'color_note', 'order_date', 'delivery_date', 'value', 'qty_in_phase',
+        'color_note', 'order_date', 'delivery_date', 'qty_in_phase',
     ];
 
     /*
@@ -427,6 +427,10 @@ class ExitTable extends Component
             return;
         }
 
+        /** Il prezzo richiede una scelta esplicita a ogni apertura, anche dopo un export con valore. */
+        $this->selectedExportColumns = array_values(array_filter(
+            $this->selectedExportColumns, fn ($field) => $field !== 'value'
+        ));
         $this->resetValidation();
         $this->exportOpen = true;
     }
@@ -491,7 +495,7 @@ class ExitTable extends Component
                         $cell = $column.($rowIndex + 2);
                         $value = match ($field) {
                             'product' => $row->product_name,
-                            'color_note' => implode(' / ', array_filter([$row->fabric_name, $row->color_name, $row->color_notes])),
+                            'color_note' => implode(' / ', array_filter([$row->fabric_name, $row->color_name, $row->color_notes], 'filled')),
                             default => $row->{$field},
                         };
 

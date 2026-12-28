@@ -75,14 +75,12 @@ class WarehouseExitPrintController extends Controller
             ->where('phase', $phase)
             ->groupBy('order_item_id');
 
-        /*
-         * Query di stampa.
-         *
-         * Mantiene le stesse colonne della tabella Livewire:
-         * Cliente, zona spedizione, nr. ordine, prodotto, data ordine,
-         * consegna, valore e quantità in fase.
-         */
+        /** Carichiamo le varianti separatamente per non duplicare le righe e le quantità in stampa. */
         $rows = OrderItem::query()
+            ->with(['variables' => fn ($query) => $query
+                ->select('id', 'order_item_id', 'fabric_id', 'color_id', 'color_notes')
+                ->with(['fabric:id,name', 'color:id,name'])
+                ->orderBy('id')])
             ->joinSub($pqSub, 'pq', 'pq.order_item_id', '=', 'order_items.id')
             ->join('orders as o', 'o.id', '=', 'order_items.order_id')
             ->leftJoin('customers as c', 'c.id', '=', 'o.customer_id')
@@ -92,10 +90,7 @@ class WarehouseExitPrintController extends Controller
             ->addSelect([
                 'order_items.id',
                 'order_items.order_id',
-                'order_items.quantity',
-                'order_items.unit_price',
                 'pq.qty_in_phase',
-                DB::raw('(order_items.quantity * order_items.unit_price) AS value'),
                 DB::raw('COALESCE(c.company, oc.company) AS customer'),
                 'on.number as order_number',
                 'p.sku as product',

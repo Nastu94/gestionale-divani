@@ -76,6 +76,15 @@
             display: table-header-group;
         }
 
+        tbody tr {
+            break-inside: avoid;
+        }
+
+        .variant-details {
+            overflow-wrap: anywhere;
+            white-space: pre-line;
+        }
+
         th {
             background: #e5e7eb;
             border: 1px solid #9ca3af;
@@ -144,15 +153,15 @@
     <table>
         <thead>
             <tr>
-                <th style="width: 18%;">Cliente</th>
-                <th style="width: 13%;">Zona spedizione</th>
-                <th style="width: 9%;">Nr. ordine</th>
-                <th style="width: 10%;">Riferimento</th>
+                <th style="width: 15%;">Cliente</th>
+                <th style="width: 12%;">Zona spedizione</th>
+                <th style="width: 7%;">Nr. ordine</th>
+                <th style="width: 11%;">Riferimento</th>
                 <th style="width: 14%;">Prodotto</th>
-                <th style="width: 10%;">Data ordine</th>
-                <th style="width: 10%;">Consegna</th>
-                <th style="width: 8%;" class="text-right">Valore €</th>
-                <th style="width: 8%;" class="text-right">Q.ty fase</th>
+                <th style="width: 20%;">Tessuto / Colore / Note</th>
+                <th style="width: 8%;">Data ordine</th>
+                <th style="width: 7%;">Consegna</th>
+                <th style="width: 6%;" class="text-right">Q.ty fase</th>
             </tr>
         </thead>
 
@@ -179,16 +188,21 @@
                         {{ $row->product_name ?? '—' }}
                     </td>
 
+                    @php
+                        $details = $row->variables->map(fn ($variable) => implode(' / ', array_filter([
+                            $variable->fabric?->name,
+                            $variable->color?->name,
+                            $variable->color_notes,
+                        ], 'filled')))->filter('filled')->implode("\n");
+                    @endphp
+                    <td class="variant-details">{{ $details !== '' ? $details : '—' }}</td>
+
                     <td class="whitespace-nowrap">
                         {{ !empty($row->order_date) ? \Carbon\Carbon::parse($row->order_date)->format('d/m/Y') : '—' }}
                     </td>
 
                     <td class="whitespace-nowrap">
                         {{ !empty($row->delivery_date) ? \Carbon\Carbon::parse($row->delivery_date)->format('d/m/Y') : '—' }}
-                    </td>
-
-                    <td class="text-right whitespace-nowrap">
-                        € {{ number_format((float) $row->value, 2, ',', '.') }}
                     </td>
 
                     <td class="text-right whitespace-nowrap">

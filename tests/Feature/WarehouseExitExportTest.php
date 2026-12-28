@@ -4,11 +4,9 @@ namespace Tests\Feature;
 
 use App\Livewire\Warehouse\ExitTable;
 use App\Models\User;
-use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Route;
-use Illuminate\Support\Facades\Schema;
 use Livewire\Livewire;
 use Livewire\Features\SupportTesting\Testable;
 use PhpOffice\PhpSpreadsheet\Cell\DataType;
@@ -16,100 +14,23 @@ use PhpOffice\PhpSpreadsheet\IOFactory;
 use PhpOffice\PhpSpreadsheet\Shared\Date;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PHPUnit\Framework\Attributes\DataProvider;
-use Spatie\Permission\Models\Permission;
-use Tests\TestCase;
+use Tests\Support\WarehouseExitTestCase;
 
-class WarehouseExitExportTest extends TestCase
+class WarehouseExitExportTest extends WarehouseExitTestCase
 {
-    private User $operator;
-
-    protected function setUp(): void
-    {
-        parent::setUp();
-
-        /** Ferma i test prima di qualsiasi scrittura se la connessione non è quella isolata in memoria. */
-        $this->assertSame('sqlite', DB::connection()->getDriverName());
-        $this->assertSame(':memory:', DB::connection()->getDatabaseName());
-        config(['activitylog.enabled' => false, 'menu.dashboard_tiles' => []]);
-        Mail::fake();
-        $this->withoutVite();
-
-        foreach ([
-            '0001_01_01_000000_create_users_table.php',
-            '2025_06_14_080152_add_two_factor_columns_to_users_table.php',
-            '2025_06_14_101737_create_permission_tables.php',
-            '2025_06_14_123747_create_alerts_table.php',
-            '2026_07_14_120115_add_dedupe_key_to_alerts_table.php',
-        ] as $migration) {
-            (require database_path('migrations/'.$migration))->up();
-        }
-
-        foreach (['customers', 'occasional_customers'] as $name) {
-            Schema::create($name, function (Blueprint $table) {
-                $table->id();
-                $table->string('company');
-            });
-        }
-        Schema::create('order_numbers', function (Blueprint $table) {
-            $table->id();
-            $table->string('number');
-        });
-        Schema::create('products', function (Blueprint $table) {
-            $table->id();
-            $table->string('name');
-            $table->string('sku');
-        });
-        foreach (['fabrics', 'colors'] as $name) {
-            Schema::create($name, function (Blueprint $table) {
-                $table->id();
-                $table->string('name');
-                $table->string('code');
-            });
-        }
-        Schema::create('orders', function (Blueprint $table) {
-            $table->id();
-            $table->unsignedBigInteger('customer_id')->nullable();
-            $table->unsignedBigInteger('occasional_customer_id')->nullable();
-            $table->unsignedBigInteger('order_number_id')->nullable();
-            $table->string('shipping_zone')->nullable();
-            $table->string('reference')->nullable();
-            $table->date('ordered_at')->nullable();
-            $table->date('delivery_date')->nullable();
-        });
-        Schema::create('order_items', function (Blueprint $table) {
-            $table->id();
-            $table->foreignId('order_id')->constrained();
-            $table->unsignedBigInteger('product_id')->nullable();
-            $table->decimal('quantity', 12, 2);
-            $table->decimal('unit_price', 12, 2);
-        });
-        Schema::create('order_product_variables', function (Blueprint $table) {
-            $table->id();
-            $table->unsignedBigInteger('order_item_id');
-            $table->unsignedBigInteger('fabric_id')->nullable();
-            $table->unsignedBigInteger('color_id')->nullable();
-            $table->text('color_notes')->nullable();
-        });
-        (require database_path('migrations/2025_07_22_214125_create_order_item_phase_events_table.php'))->up();
-        (require database_path('migrations/2025_07_22_223446_create_view_order_item_phase_qty.php'))->up();
-
-        $this->operator = User::factory()->create();
-        $this->operator->givePermissionTo(Permission::create(['name' => 'stock.exit', 'guard_name' => 'web']));
-        $this->actingAs($this->operator);
-    }
-
     public function test_excel_matches_selected_rows_in_table_order_with_phase_quantity_and_native_cell_types(): void
     {
         $first = $this->createRow('Cliente Alfa di prova', '0007');
         $second = $this->createRow('Cliente Zeta di prova', '0009');
         $this->createRow('Cliente non selezionato', '0010');
-        $this->moveToShipping($second, 1);
+        $this->moveToPhase($second, 3, 1);
         $before = DB::table('order_items')->get()->toJson();
 
         $component = Livewire::test(ExitTable::class)
             ->set('sort', 'customer')->set('dir', 'desc')
             ->set('selectedExitRowIds', [$first, $second])
             ->call('openExportModal')->assertSet('exportOpen', true)
+            ->set('selectedExportColumns.9', 'value')
             ->call('exportSelectedRows')->assertHasNoErrors()->assertFileDownloaded()
             ->assertSet('exportOpen', false);
 
@@ -122,6 +43,7 @@ class WarehouseExitExportTest extends TestCase
         $this->assertSame('0009', $sheet->getCell('C2')->getValue());
         $this->assertSame('Divano dimostrativo', $sheet->getCell('E2')->getValue());
         $this->assertSame('Tessuto di prova / Blu / Nota dimostrativa', $sheet->getCell('F2')->getValue());
+        $this->assertSame('Valore €', $sheet->getCell('I1')->getValue());
         $this->assertEquals(2, $sheet->getCell('J2')->getValue());
         $this->assertEquals(1500.75, $sheet->getCell('I2')->getValue());
         $this->assertSame(DataType::TYPE_NUMERIC, $sheet->getCell('J2')->getDataType());
@@ -129,6 +51,8 @@ class WarehouseExitExportTest extends TestCase
         $this->assertSame('A2', $sheet->getFreezePane());
         $this->assertSame('A1:J3', $sheet->getAutoFilter()->getRange());
         $book->disconnectWorksheets();
+        $component->call('openExportModal')
+            ->assertSet('selectedExportColumns', fn ($columns) => !in_array('value', $columns, true));
         $this->assertSame($before, DB::table('order_items')->get()->toJson());
         Mail::assertNothingSent();
     }
@@ -166,11 +90,7 @@ class WarehouseExitExportTest extends TestCase
             $orderId = DB::table('order_items')->where('id', $id)->value('order_id');
             DB::table('orders')->where('id', $orderId)->update(['ordered_at' => $date, 'reference' => $reference]);
             if ($phase > 0) {
-                DB::table('order_item_phase_events')->insert([
-                    'order_item_id' => $id, 'from_phase' => 0, 'to_phase' => $phase,
-                    'quantity' => 3, 'changed_by' => $this->operator->id,
-                    'created_at' => '2026-11-19 10:20:00', 'updated_at' => '2026-11-19 10:20:00',
-                ]);
+                $this->moveToPhase($id, $phase, 3);
             }
         }
         $before = DB::table('orders')->orderBy('id')->get()->toJson();
@@ -182,8 +102,13 @@ class WarehouseExitExportTest extends TestCase
 
         $book = $this->readDownload($component);
         $sheet = $book->getActiveSheet();
-        $this->assertSame('Rif. ordine', $sheet->getCell('D1')->getValue());
-        $this->assertSame('Data ordine', $sheet->getCell('G1')->getValue());
+        $this->assertSame('I', $sheet->getHighestColumn());
+        $this->assertSame([
+            'Cliente', 'Zona spedizione', 'Nr. ordine', 'Rif. ordine', 'Prodotto',
+            'Tessuto / Colore / Nota', 'Data ordine', 'Consegna', 'Q.ty fase',
+        ], $sheet->rangeToArray('A1:I1')[0]);
+        $this->assertSame('Tessuto di prova / Blu / Nota dimostrativa', $sheet->getCell('F2')->getValue());
+        $this->assertEquals(3, $sheet->getCell('I2')->getValue());
         $this->assertSame('RIF-CLIENTE-A', $sheet->getCell('D2')->getValue());
         $this->assertSame('RIF-CLIENTE-B', $sheet->getCell('D3')->getValue());
         $this->assertSame('2026-10-03', Date::excelToDateTimeObject($sheet->getCell('G2')->getValue())->format('Y-m-d'));
@@ -253,7 +178,7 @@ class WarehouseExitExportTest extends TestCase
         $first = $this->createRow();
         $second = $this->createRow();
         $component = Livewire::test(ExitTable::class)->set('selectedExitRowIds', [$first, $second])->call('openExportModal');
-        $this->moveToShipping($second, 3);
+        $this->moveToPhase($second, 3, 3);
         $component->call('exportSelectedRows')->assertHasErrors('selectedExitRowIds')->assertNoFileDownloaded();
     }
 
@@ -270,7 +195,7 @@ class WarehouseExitExportTest extends TestCase
         $occasional = DB::table('occasional_customers')->insertGetId(['company' => 'Cliente occasionale di prova']);
         DB::table('orders')->update(['customer_id' => null, 'occasional_customer_id' => $occasional]);
         DB::table('order_product_variables')->where('order_item_id', $id)->delete();
-        $this->moveToShipping($id, 1.25);
+        $this->moveToPhase($id, 3, 1.25);
         $component = Livewire::test(ExitTable::class)->set('phase', 3)
             ->set('selectedExitRowIds', [$id])->set('selectedExportColumns', ['customer', 'color_note', 'qty_in_phase'])
             ->call('exportSelectedRows')->assertHasNoErrors()->assertFileDownloaded();
@@ -357,38 +282,13 @@ class WarehouseExitExportTest extends TestCase
 
         /** Le fixture facoltative contengono esclusivamente dati dimostrativi del database in memoria. */
         if (getenv('WAREHOUSE_EXPORT_BROWSER_FIXTURES') === '1') {
-            $directory = storage_path('framework/testing/warehouse-export-browser');
+            $directory = sys_get_temp_dir().'/warehouse-export-browser';
             if (!is_dir($directory)) {
                 mkdir($directory, 0700, true);
             }
             file_put_contents($directory.'/page.html', $html);
             file_put_contents($directory.'/responses.json', json_encode(compact('selected', 'opened', 'invalid', 'download'), JSON_THROW_ON_ERROR));
         }
-    }
-
-    private function createRow(string $company = 'Cliente dimostrativo', string $number = '0012'): int
-    {
-        $customer = DB::table('customers')->insertGetId(['company' => $company]);
-        $numberId = DB::table('order_numbers')->insertGetId(['number' => $number]);
-        $product = DB::table('products')->insertGetId(['name' => 'Divano dimostrativo', 'sku' => 'TEST-01']);
-        $order = DB::table('orders')->insertGetId([
-            'customer_id' => $customer, 'order_number_id' => $numberId,
-            'shipping_zone' => 'Zona di prova', 'reference' => 'Riferimento dimostrativo',
-            'ordered_at' => '2026-11-06', 'delivery_date' => '2026-12-16',
-        ]);
-        $id = DB::table('order_items')->insertGetId(['order_id' => $order, 'product_id' => $product, 'quantity' => 3, 'unit_price' => 500.25]);
-        $fabric = DB::table('fabrics')->insertGetId(['name' => 'Tessuto di prova', 'code' => 'TEST']);
-        $color = DB::table('colors')->insertGetId(['name' => 'Blu', 'code' => '8']);
-        DB::table('order_product_variables')->insert(['order_item_id' => $id, 'fabric_id' => $fabric, 'color_id' => $color, 'color_notes' => 'Nota dimostrativa']);
-        return $id;
-    }
-
-    private function moveToShipping(int $id, float $quantity): void
-    {
-        DB::table('order_item_phase_events')->insert([
-            'order_item_id' => $id, 'from_phase' => 0, 'to_phase' => 3,
-            'quantity' => $quantity, 'changed_by' => $this->operator->id,
-        ]);
     }
 
     private function readDownload(Testable $component): Spreadsheet
